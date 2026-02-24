@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Futbol Arena - Crowd & Pro Movement</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Bungee&display=swap');
+        body { font-family: 'Bungee', cursive; background-color: #020617; overflow: hidden; }
+        canvas { 
+            background: #14532d;
+            background-image: 
+                linear-gradient(90deg, rgba(255,255,255,0.02) 1px, transparent 1px),
+                linear-gradient(0deg, #166534 50%, #14532d 50%);
+            background-size: 40px 40px, 100% 100px;
+            box-shadow: 0 0 100px rgba(0,0,0,0.5);
+            border: 15px solid #1e293b;
+            border-radius: 12px;
+        }
+        #goalMessage {
+            text-shadow: 0 0 20px rgba(253, 224, 71, 0.8);
+            transition: all 0.3s ease;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col items-center justify-center p-4">
+
+    <div class="flex gap-10 mb-6 bg-slate-900/80 backdrop-blur-md border-b-4 border-white/10 p-4 rounded-xl shadow-2xl">
+        <div class="text-blue-500 text-center"><div id="score1" class="text-5xl">0</div><div class="text-[10px]">LOCAL</div></div>
+        <div class="text-white text-3xl flex items-center italic">VS</div>
+        <div class="text-red-500 text-center"><div id="score2" class="text-5xl">0</div><div class="text-[10px]">VISITANTE</div></div>
+    </div>
+
+    <div id="goalMessage" class="fixed inset-0 flex items-center justify-center z-50 pointer-events-none opacity-0 scale-50">
+        <h1 class="text-yellow-400 text-9xl italic font-black">¡GOOOL!</h1>
+    </div>
+
+    <canvas id="arena" width="950" height="550"></canvas>
+
+    <div class="mt-4 flex gap-8 text-white/30 text-[10px] tracking-widest uppercase">
+        <div>P1: WASD + SPACE</div>
+        <div>P2: FLECHAS + ENTER</div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('arena');
+        const ctx = canvas.getContext('2d');
+        const keys = {};
+
+        // Configuración
+        const FIELD = { x: 50, y: 50, w: 850, h: 450 }; // El juego ocurre "dentro" del canvas para dejar espacio a la afición
+        const ball = { x: 475, y: 275, r: 10, vx: 0, vy: 0, friction: 0.98 };
+        let crowd = [];
+        let celebrating = false;
+
+        class Player {
+            constructor(x, y, color, controls) {
+                this.x = x; this.y = y; this.r = 22;
+                this.vx = 0; this.vy = 0;
+                this.color = color;
+                this.controls = controls;
+                this.score = 0;
+                this.lastDash = 0;
+            }
+
+            update() {
+                let ax = 0, ay = 0;
+                if (keys[this.controls.up]) ay -= 1;
+                if (keys[this.controls.down]) ay += 1;
+                if (keys[this.controls.left]) ax -= 1;
+                if (keys[this.controls.right]) ax += 1;
+
+                if (ax !== 0 || ay !== 0) {
+                    const mag = Math.sqrt(ax*ax + ay*ay);
+                    this.vx += (ax / mag) * 1.4;
+                    this.vy += (ay / mag) * 1.4;
+                }
+
+                // Dash
+                if (keys[this.controls.dash] && Date.now() - this.lastDash > 1000) {
+                    this.vx *= 3; this.vy *= 3;
+                    this.lastDash = Date.now();
+                }
+
+                this.vx *= 0.85; this.vy *= 0.85;
+                this.x += this.vx; this.y += this.vy;
+
+                // Límites del campo (No salirse a las gradas)
+                this.x = Math.max(FIELD.x + this.r, Math.min(FIELD.x + FIELD.w - this.r, this.x));
+                this.y = Math.max(FIELD.y + this.r, Math.min(FIELD.y + FIELD.h - this.r, this.y));
+            }
+
+            draw() {
+                ctx.fillStyle = this.color;
+                ctx.beginPath(); ctx.arc(this.x, this.y, this.r, 0, Math.PI*2); ctx.fill();
+                ctx.strokeStyle = "white"; ctx.lineWidth = 3; ctx.stroke();
+                
+                // Barra Dash
+                const cd = Math.min(1, (Date.now() - this.lastDash) / 1000);
+                ctx.fillStyle = cd === 1 ? "#fbbf24" : "#475569";
+                ctx.fillRect(this.x - 15, this.y + 30, 30 * cd, 4);
+            }
+        }
+
+        const p1 = new Player(200, 275, '#3b82f6', { up: 'KeyW', down: 'KeyS', left: 'KeyA', right: 'KeyD', dash: 'Space' });
+        const p2 = new Player(750, 275, '#ef4444', { up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight', dash: 'Enter' });
+
+        // Crear Afición
+        function initCrowd() {
+            const colors = ['#1e293b', '#334155', '#475569', '#3b82f6', '#ef4444', '#ffffff'];
+            // Arriba y Abajo
+            for(let i = 0; i < 40; i++) {
+                crowd.push({ x: 40 + i*23, y: 25, color: colors[i%colors.length], offset: Math.random()*5 });
+                crowd.push({ x: 40 + i*23, y: 525, color: colors[i%colors.length], offset: Math.random()*5 });
+            }
+            // Laterales
+            for(let i = 0; i < 20; i++) {
+                if(i < 6 || i > 13) { // Dejar hueco para porterías
+                    crowd.push({ x: 20, y: 60 + i*23, color: colors[i%colors.length], offset: Math.random()*5 });
+                    crowd.push({ x: 930, y: 60 + i*23, color: colors[i%colors.length], offset: Math.random()*5 });
+                }
+            }
+        }
+
+        window.onkeydown = (e) => { keys[e.code] = true; if(e.code === 'Space') e.preventDefault(); };
+        window.onkeyup = (e) => keys[e.code] = false;
+
+        function checkPhysics() {
+            [p1, p2].forEach(p => {
+                let dx = ball.x - p.x, dy = ball.y - p.y, dist = Math.sqrt(dx*dx + dy*dy);
+                if (dist < p.r + ball.r) {
+                    let angle = Math.atan2(dy, dx);
+                    let force = Math.sqrt(p.vx**2 + p.vy**2) + 5;
+                    ball.vx = Math.cos(angle) * force;
+                    ball.vy = Math.sin(angle) * force;
+                }
+            });
+
+            ball.x += ball.vx; ball.y += ball.vy;
+            ball.vx *= ball.friction; ball.vy *= ball.friction;
+
+            // Rebotes campo
+            if (ball.y < FIELD.y + ball.r || ball.y > FIELD.y + FIELD.h - ball.r) {
+                ball.vy *= -0.7;
+                ball.y = ball.y < FIELD.y + ball.r ? FIELD.y + ball.r : FIELD.y + FIELD.h - ball.r;
+            }
+            if (ball.x < FIELD.x + ball.r || ball.x > FIELD.x + FIELD.w - ball.r) {
+                if (ball.y > 220 && ball.y < 330) {
+                    scored(ball.x < 475 ? 2 : 1);
+                } else {
+                    ball.vx *= -0.7;
+                    ball.x = ball.x < FIELD.x + ball.r ? FIELD.x + ball.r : FIELD.x + FIELD.w - ball.r;
+                }
+            }
+        }
+
+        function scored(pNum) {
+            if(celebrating) return;
+            celebrating = true;
+            if (pNum === 1) p1.score++; else p2.score++;
+            document.getElementById('score1').innerText = p1.score;
+            document.getElementById('score2').innerText = p2.score;
+            
+            const msg = document.getElementById('goalMessage');
+            msg.style.opacity = "1"; msg.style.transform = "scale(1)";
+            
+            setTimeout(() => {
+                msg.style.opacity = "0"; msg.style.transform = "scale(0.5)";
+                resetPositions();
+                celebrating = false;
+            }, 1500);
+        }
+
+        function resetPositions() {
+            ball.x = 475; ball.y = 275; ball.vx = 0; ball.vy = 0;
+            p1.x = 200; p1.y = 275; p2.x = 750; p2.y = 275;
+        }
+
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            // Dibujar Afición
+            crowd.forEach(fan => {
+                let jump = Math.sin(Date.now()/100 + fan.offset) * 2;
+                if(celebrating) jump = Math.sin(Date.now()/50 + fan.offset) * 10;
+                ctx.fillStyle = fan.color;
+                ctx.beginPath(); ctx.arc(fan.x, fan.y + jump, 7, 0, Math.PI*2); ctx.fill();
+            });
+
+            // Campo
+            ctx.strokeStyle = "rgba(255,255,255,0.2)";
+            ctx.strokeRect(FIELD.x, FIELD.y, FIELD.w, FIELD.h);
+            ctx.beginPath(); ctx.moveTo(475, FIELD.y); ctx.lineTo(475, FIELD.y + FIELD.h); ctx.stroke();
+            ctx.beginPath(); ctx.arc(475, 275, 60, 0, Math.PI*2); ctx.stroke();
+            
+            // Porterías
+            ctx.fillStyle = "#fff2";
+            ctx.fillRect(FIELD.x - 10, 220, 10, 110);
+            ctx.fillRect(FIELD.x + FIELD.w, 220, 10, 110);
+
+            p1.update(); p1.draw();
+            p2.update(); p2.draw();
+            checkPhysics();
+
+            // Balón
+            ctx.fillStyle = "white";
+            ctx.shadowBlur = 10; ctx.shadowColor = "white";
+            ctx.beginPath(); ctx.arc(ball.x, ball.y, ball.r, 0, Math.PI*2); ctx.fill();
+            ctx.shadowBlur = 0;
+
+            requestAnimationFrame(draw);
+        }
+
+        initCrowd();
+        draw();
+    </script>
+</body>
+</html>
